@@ -1,6 +1,6 @@
 {
   "name": "pigeon-chat-app",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A minimal real-time chat web-app using socket.io in JS",
   "type": "module",
   "main": "server.js",
