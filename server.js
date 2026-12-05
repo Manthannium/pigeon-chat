@@ -2,36 +2,26 @@ import express from "express";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { Server } from "socket.io";
-
-// ==================== Config ====================
-
-const PORT = process.env.PORT || 3000;
-const MAX_NAME_LENGTH = 20;
-const MAX_MESSAGE_LENGTH = 500;
-const MAX_MESSAGE_HISTORY = 100;
-const ROOM_TTL_MS = 60 * 60 * 1000; // 1 hour
-const LEAVE_GRACE_MS = 5000;
-const CLIENT_DIR = fileURLToPath(new URL("client", import.meta.url));
-const CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "http://localhost:3000")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+import { SERVER_CONFIG, APP_CONFIG, CLIENT_CONFIG } from "./config.js";
 
 // ==================== HTTP + Socket.IO setup ====================
 
 const app = express();
-app.use(express.static(CLIENT_DIR));
+app.use(express.static(CLIENT_CONFIG.CLIENT_DIR));
 
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
-    cors: { origin: CLIENT_ORIGINS },
-    maxHttpBufferSize: 10_000,
+    cors: { 
+        origin: CLIENT_CONFIG.CLIENT_ORIGINS 
+    },
+    maxHttpBufferSize: SERVER_CONFIG.MAX_HTTP_BUFFER_SIZE,
 });
 
 // ==================== In-memory store ====================
 
 // roomCode -> {
-//      createdAt, expiresAt,
+//      createdAt, 
+//      expiresAt,
 //      users: Map<clientId, {username, sockerId}>,
 //      messages: Array<{type, username?, text, time}>
 // }
@@ -83,7 +73,7 @@ function userList(room) {
 function saveMessage(room, message) {
     const msg = {...message, time: Date.now()};
     room.messages.push(msg);
-    if(room.messages.length > MAX_MESSAGE_HISTORY) room.messages.shift();   // drop older messages
+    if(room.messages.length > APP_CONFIG.MAX_MESSAGE_HISTORY) room.messages.shift();   // drop older messages
     return msg;
 }
 
@@ -108,13 +98,13 @@ function createRoom() {
     const createdAt = Date.now();
     rooms.set(code, {
         createdAt,
-        expiresAt: createdAt + ROOM_TTL_MS,
+        expiresAt: createdAt + APP_CONFIG.ROOM_TTL_MS,
         users: new Map(),
         messages: [],
     });
     totalRoomsCreated++;
 
-    setTimeout(() => closeRoom(code), ROOM_TTL_MS); 
+    setTimeout(() => closeRoom(code), APP_CONFIG.ROOM_TTL_MS); 
     console.log(`room created: ${code}`);
     return code;
 }
@@ -200,7 +190,7 @@ io.on("connection", (socket) => {
     socket.on("create-room", (payload, ack) => {
         if(typeof ack !== "function") return;
 
-        const username = clearText(payload?.username, MAX_NAME_LENGTH);
+        const username = clearText(payload?.username, APP_CONFIG.MAX_USERNAME_LENGTH);
         const clientId = clearText(payload?.clientId, 64);
         if(!username) return ack({ ok: false, error: "username required"});
         if(!clientId) return ack({ ok: false, error: "missing client ID, please refresh"});
@@ -212,7 +202,7 @@ io.on("connection", (socket) => {
     socket.on("join-room", (payload, ack) => {
         if(typeof ack !== "function") return;
 
-        const username = clearText(payload?.username, MAX_NAME_LENGTH);
+        const username = clearText(payload?.username, APP_CONFIG.MAX_USERNAME_LENGTH);
         const clientId = clearText(payload?.clientId, 64);
         const code = clearText(payload?.code, 4).toUpperCase();
         const room = rooms.get(code);
@@ -230,7 +220,7 @@ io.on("connection", (socket) => {
 
     socket.on("chat-message", (text) => {
         const room = activeRoom(socket);
-        const clean = clearText(text, MAX_MESSAGE_LENGTH);
+        const clean = clearText(text, APP_CONFIG.MAX_MESSAGE_LENGTH);
         if(!room || !clean) return;
 
         const msg = saveMessage(room, {
@@ -247,15 +237,14 @@ io.on("connection", (socket) => {
         // give user few seconds to comeback (refresh / network blip)
         const { room: code, clientId } = socket.data;
         if(code) {
-            setTimeout(() => removeUser(code, clienId, socket.id), LEAVE_GRACE_MS);
+            setTimeout(() => removeUser(code, clientId, socket.id), APP_CONFIG.LEAVE_GRACE_MS);
         } 
     });
 });
 
 // ==================== Spin-up the server ====================
 
-httpServer.listen(PORT, () => {
-    console.log(`pigeon chat server running at http://localhost:${PORT}`);
-    console.log(`Allowed client origins: ${CLIENT_ORIGINS.join(", ")}`);
+httpServer.listen(SERVER_CONFIG.PORT, () => {
+    console.log(`pigeon chat server running at ${SERVER_CONFIG.SERVER_URL}`);
+    console.log(`Allowed client origins: ${CLIENT_CONFIG.CLIENT_ORIGINS.join(", ")}`);
 });
-
